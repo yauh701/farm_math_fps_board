@@ -1,0 +1,1499 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Farm Math FPS - 農場算術大作戰</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Fredoka+One&family=Noto+Sans+TC:wght@700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #87CEEB;
+            font-family: 'Fredoka One', 'Noto Sans TC', cursive, sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none; /* 鎖定網頁原生滑動與縮放 */
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        /* Custom Crosshair */
+        .crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 20;
+        }
+        /* Hit Flash Effect */
+        #flash-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none;
+            z-index: 15;
+            transition: opacity 0.1s ease-out;
+            opacity: 0;
+        }
+        /* Farm HUD Style */
+        .hud-panel {
+            background: rgba(40, 25, 15, 0.85);
+            backdrop-filter: blur(8px);
+            border: 3px solid #fbbf24;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+            border-radius: 1rem;
+        }
+        .hud-border-red {
+            border-color: #ef4444;
+            box-shadow: 0 0 20px rgba(239, 68, 68, 0.5);
+        }
+        .glow-text-yellow {
+            text-shadow: 0 0 10px rgba(251, 191, 36, 0.8), 2px 2px 0px #78350f;
+        }
+        .glow-text-red {
+            text-shadow: 0 0 10px rgba(239, 68, 68, 0.8), 2px 2px 0px #450a0a;
+        }
+        .glow-text-green {
+            text-shadow: 0 0 10px rgba(34, 197, 94, 0.8), 2px 2px 0px #14532d;
+        }
+
+        /* 自訂滾動條 */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 8px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: rgba(20, 10, 5, 0.5);
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #fbbf24;
+            border-radius: 4px;
+        }
+
+        /* 行動裝置控制介面顯示邏輯 */
+        .mobile-ui { display: none !important; }
+        .desktop-ui { display: flex !important; }
+        
+        body.is-touch .mobile-ui { display: flex !important; }
+        body.is-touch .desktop-ui { display: none !important; }
+        
+        #joystick-zone, #mobile-shoot-btn, #mobile-pause-btn {
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden">
+
+    <!-- Flash Damage Overlay -->
+    <div id="flash-overlay"></div>
+
+    <!-- FPS Crosshair Center -->
+    <div class="crosshair flex items-center justify-center">
+        <div class="w-2 h-2 bg-amber-400 rounded-full shadow-[0_0_10px_#fbbf24]"></div>
+        <div class="absolute w-8 h-8 border-2 border-amber-300/80 rounded-full border-dashed animate-spin" style="animation-duration: 10s;"></div>
+        <div class="absolute w-3 h-[2px] bg-amber-400 -left-5"></div>
+        <div class="absolute w-3 h-[2px] bg-amber-400 -right-5"></div>
+        <div class="absolute h-3 w-[2px] bg-amber-400 -top-5"></div>
+        <div class="absolute h-3 w-[2px] bg-amber-400 -bottom-5"></div>
+    </div>
+
+    <!-- Main Game HUD -->
+    <div id="hud" class="absolute inset-0 pointer-events-none z-10 flex flex-col justify-between p-4 md:p-6">
+        <!-- Top HUD Bar -->
+        <div class="flex justify-between items-start">
+            <!-- Health & Status -->
+            <div class="hud-panel p-3 md:p-4 flex items-center gap-4 w-48 md:w-72">
+                <div class="flex flex-col w-full">
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-[10px] md:text-xs font-black text-amber-300 tracking-wider">農夫體力</span>
+                        <span id="hp-text" class="text-xs md:text-sm font-black text-amber-200">100 HP</span>
+                    </div>
+                    <div class="w-full bg-stone-900/80 h-3 md:h-4 rounded-full overflow-hidden border border-amber-600/50 p-0.5">
+                        <div id="hp-bar" class="bg-gradient-to-r from-emerald-500 to-green-400 h-full w-full rounded-full transition-all duration-300 shadow-[0_0_10px_#10b981]"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Wave Header -->
+            <div class="hud-panel px-4 py-2 md:px-8 md:py-3 flex flex-col items-center">
+                <span class="text-[10px] md:text-xs text-amber-300 tracking-widest font-black uppercase">FARM DEFENSE</span>
+                <span id="wave-display" class="text-xl md:text-3xl font-black text-amber-400 tracking-widest glow-text-yellow">WAVE 1</span>
+                <div class="flex items-center gap-2 mt-1">
+                    <span class="w-2 h-2 md:w-2.5 md:h-2.5 rounded-full bg-red-500 animate-pulse"></span>
+                    <span id="chicken-count-text" class="text-[10px] md:text-xs font-bold text-amber-100">瘋狂巨雞: 3 隻</span>
+                </div>
+            </div>
+
+            <!-- Score & Kills -->
+            <div class="hud-panel p-2 md:p-4 flex flex-col items-end min-w-[100px] md:min-w-[180px]">
+                <span class="text-[10px] md:text-xs text-amber-300 font-black tracking-wider">保衛積分</span>
+                <span id="score-display" class="text-xl md:text-3xl font-black text-amber-400 tracking-wider glow-text-yellow">00000</span>
+            </div>
+        </div>
+
+        <!-- Center Aim Warning / Toast Notifications -->
+        <div id="toast-message" class="self-center text-center py-2 px-4 md:py-2.5 md:px-6 rounded-xl font-black text-base md:text-xl opacity-0 transition-opacity duration-300 hud-panel border-amber-400">
+            <span id="toast-text" class="text-amber-300"></span>
+        </div>
+
+        <!-- Bottom Controls & Weapon HUD -->
+        <div class="flex justify-between items-end">
+            <!-- PC 專屬說明 -->
+            <div class="desktop-ui hud-panel p-3 text-xs text-amber-100 flex-col gap-1 font-bold">
+                <div><span class="text-amber-400 font-black">WASD</span> - 移動控制</div>
+                <div><span class="text-amber-400 font-black">滑鼠移動</span> - 瞄準巨雞部位</div>
+                <div><span class="text-amber-400 font-black">左鍵點擊</span> - 發射玉米粒</div>
+                <div><span class="text-amber-400 font-black">空白鍵(Space)</span> - 暫停/繼續遊戲</div>
+            </div>
+            
+            <!-- 手機版專屬說明 -->
+            <div class="mobile-ui hud-panel p-2 text-[10px] text-amber-100 flex-col gap-1 font-bold mb-32">
+                <div><span class="text-amber-400">左下搖桿</span> 移動</div>
+                <div><span class="text-amber-400">滑動螢幕</span> 瞄準</div>
+            </div>
+
+            <div class="hud-panel px-4 py-2 md:px-6 md:py-3 flex items-center gap-2 md:gap-4 ml-auto">
+                <div class="text-right">
+                    <div class="text-[10px] md:text-xs text-amber-200 font-bold">WEAPON</div>
+                    <div class="text-sm md:text-xl font-black text-amber-400 tracking-widest">爆米花砲</div>
+                </div>
+                <div class="text-2xl md:text-3xl">🌽</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 手機專屬虛擬按鍵 -->
+    <div id="joystick-zone" class="mobile-ui absolute bottom-6 left-6 w-32 h-32 bg-stone-900/40 border-2 border-amber-400/50 rounded-full z-20 pointer-events-auto backdrop-blur-sm">
+        <div id="joystick-knob" class="absolute top-1/2 left-1/2 w-14 h-14 bg-amber-400/90 rounded-full shadow-[0_0_15px_#fbbf24] -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-75"></div>
+    </div>
+    
+    <div id="mobile-shoot-btn" class="mobile-ui absolute bottom-8 right-8 w-24 h-24 bg-gradient-to-br from-amber-400 to-amber-600 border-4 border-white/80 rounded-full z-20 pointer-events-auto flex items-center justify-center text-4xl shadow-[0_0_25px_#fbbf24] active:scale-90 transition-transform">
+        💥
+    </div>
+
+    <div id="mobile-pause-btn" class="mobile-ui absolute top-24 right-4 w-12 h-12 bg-stone-900/80 border-2 border-amber-400 rounded-xl z-20 pointer-events-auto flex items-center justify-center text-xl active:scale-90 transition-transform text-amber-400 font-black shadow-lg">
+        II
+    </div>
+
+    <!-- Pause Overlay -->
+    <div id="pause-overlay" class="hidden absolute inset-0 z-25 bg-stone-950/70 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center cursor-pointer">
+        <h2 class="text-5xl md:text-6xl font-black text-amber-400 mb-4 glow-text-yellow tracking-widest">遊戲暫停</h2>
+        <div class="hud-panel p-6 border-2 border-amber-400 pointer-events-none">
+            <p class="desktop-ui text-amber-100 text-2xl font-bold mb-2">按下 <span class="text-white font-black">空白鍵 (Space)</span> 繼續遊戲</p>
+            <p class="mobile-ui text-amber-100 text-xl font-bold mb-2 justify-center">點擊畫面繼續遊戲</p>
+            <p class="text-amber-200/80 text-sm">巨雞大軍正在原地等待...</p>
+        </div>
+    </div>
+
+    <!-- Start Overlay / Player Info Input Prompt -->
+    <div id="start-overlay" class="absolute inset-0 z-30 bg-stone-950/85 backdrop-blur-md flex flex-col items-center justify-center p-4 md:p-6 text-center">
+        <div class="max-w-xl w-full hud-panel p-6 md:p-8 border-4 border-amber-400 shadow-[0_0_40px_rgba(251,191,36,0.3)]">
+            <div class="text-5xl md:text-6xl mb-2">🐔🌽</div>
+            <h1 class="text-3xl md:text-5xl font-black text-amber-400 mb-2 glow-text-yellow">
+                農場算術大作戰
+            </h1>
+            <p class="text-amber-100 text-sm md:text-lg font-bold mb-4">第一人稱巨雞算術射擊</p>
+
+            <!-- 玩家名稱輸入框 -->
+            <div class="mb-4 text-left">
+                <label for="player-name-input" class="block text-amber-300 text-sm font-black mb-1">👨‍🌾 農夫稱呼 (排行榜顯示)：</label>
+                <input type="text" id="player-name-input" maxlength="12" placeholder="請輸入農夫稱呼..." value="神槍農夫" class="w-full px-4 py-2 bg-stone-900 border-2 border-amber-400/80 rounded-xl text-amber-100 placeholder-amber-600 focus:outline-none focus:border-amber-300 font-bold text-center text-lg">
+            </div>
+
+            <div class="bg-stone-900/90 rounded-xl p-3 md:p-4 text-left text-xs md:text-sm text-amber-100 space-y-2 mb-6 border border-amber-500/40">
+                <div class="flex items-start gap-2">
+                    <span class="text-amber-400 font-black">1.</span>
+                    <span>巨型母雞頭頂懸浮著算式，身上的 4 個部位帶有不同數字。</span>
+                </div>
+                <div class="flex items-start gap-2">
+                    <span class="text-amber-400 font-black">2.</span>
+                    <span>用玉米槍射擊帶有<span class="text-green-400 font-black">正確答案</span>的部位來消滅巨雞！</span>
+                </div>
+                <div class="flex items-start gap-2">
+                    <span class="text-amber-400 font-black">3.</span>
+                    <span>射中<span class="text-red-400 font-black">錯誤數字</span>或被衝撞會扣除體力！戰績將上傳排行榜。</span>
+                </div>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-3">
+                <button id="start-btn" class="flex-1 py-3 md:py-4 bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-stone-950 font-black text-xl rounded-xl transition-all shadow-[0_0_25px_rgba(251,191,36,0.5)] transform hover:scale-[1.02] active:scale-[0.98]">
+                    進入農場
+                </button>
+                <button id="open-leaderboard-btn" class="py-3 md:py-4 px-6 bg-stone-800 hover:bg-stone-700 border-2 border-amber-400 text-amber-300 font-black text-lg rounded-xl transition-all shadow-lg flex items-center justify-center gap-2">
+                    <span>🏆</span> 排行榜
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="game-over-overlay" class="hidden absolute inset-0 z-30 bg-stone-950/90 backdrop-blur-lg flex flex-col items-center justify-center p-6 text-center">
+        <div class="max-w-md w-full hud-panel hud-border-red p-6 md:p-8">
+            <div class="text-6xl mb-2">💥🐔</div>
+            <h2 class="text-4xl font-black text-red-500 mb-1 glow-text-red">農場失守！</h2>
+            <p id="gameover-player-name" class="text-amber-200 font-bold mb-4">農夫：神槍農夫</p>
+
+            <div class="bg-stone-900/90 rounded-xl p-4 mb-4 border border-red-500/30 space-y-2 text-left">
+                <div class="flex justify-between items-center text-sm">
+                    <span class="text-stone-300 font-bold">遊戲開始時間</span>
+                    <span id="final-start-time" class="text-stone-300 font-mono text-xs">--:--:--</span>
+                </div>
+                <div class="flex justify-between items-center text-base">
+                    <span class="text-stone-300 font-bold">最終得分</span>
+                    <span id="final-score" class="text-3xl font-black text-amber-400">0</span>
+                </div>
+                <div class="flex justify-between items-center text-sm">
+                    <span class="text-stone-300 font-bold">抵擋波次</span>
+                    <span id="final-wave" class="text-xl font-black text-amber-300">WAVE 1</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-stone-800">
+                    <div class="bg-emerald-950/60 p-2 rounded border border-emerald-500/40 text-center">
+                        <div class="text-[10px] text-emerald-300 font-bold">答對題數</div>
+                        <div id="final-correct-count" class="text-xl font-black text-emerald-400">0 題</div>
+                    </div>
+                    <div class="bg-rose-950/60 p-2 rounded border border-rose-500/40 text-center">
+                        <div class="text-[10px] text-rose-300 font-bold">錯誤題數</div>
+                        <div id="final-wrong-count" class="text-xl font-black text-rose-400">0 題</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Firebase 數據儲存狀態提示 -->
+            <div id="save-status-msg" class="text-xs font-bold text-amber-300 mb-4 animate-pulse">
+                ☁️ 正在將戰績同步至雲端排行榜...
+            </div>
+
+            <div class="flex flex-col gap-2">
+                <button id="restart-btn" class="w-full py-3.5 bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-400 hover:to-rose-500 text-white font-black text-xl rounded-xl transition-all shadow-[0_0_20px_rgba(239,68,68,0.5)]">
+                    再次挑戰巨雞
+                </button>
+                <button id="gameover-leaderboard-btn" class="w-full py-2.5 bg-stone-800 hover:bg-stone-700 border border-amber-400 text-amber-300 font-black text-base rounded-xl transition-all">
+                    🏆 查看最新排行榜
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Leaderboard Modal Overlay -->
+    <div id="leaderboard-modal" class="hidden absolute inset-0 z-40 bg-stone-950/90 backdrop-blur-md flex flex-col items-center justify-center p-4 md:p-6">
+        <div class="max-w-2xl w-full hud-panel p-4 md:p-6 border-4 border-amber-400 flex flex-col max-h-[85vh]">
+            <div class="flex justify-between items-center mb-4 border-b border-amber-500/30 pb-3">
+                <h2 class="text-2xl md:text-3xl font-black text-amber-400 glow-text-yellow flex items-center gap-2">
+                    <span>🏆</span> 農場算術英雄排行榜
+                </h2>
+                <button id="close-leaderboard-btn" class="text-amber-400 hover:text-white font-black text-2xl px-3 py-1 rounded-lg bg-stone-800 border border-amber-500/50">✕</button>
+            </div>
+            
+            <div class="overflow-y-auto flex-1 pr-1 custom-scrollbar">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="text-amber-300 text-xs md:text-sm border-b border-amber-500/40 bg-stone-900/80 sticky top-0">
+                            <th class="p-2 text-center">排名</th>
+                            <th class="p-2">農夫名稱</th>
+                            <th class="p-2 text-right">保衛積分</th>
+                            <th class="p-2 text-center">答對/錯誤</th>
+                            <th class="p-2 text-center">最高波次</th>
+                            <th class="p-2 text-right hidden sm:table-cell">遊戲開始時間</th>
+                        </tr>
+                    </thead>
+                    <tbody id="leaderboard-list-body" class="text-xs md:text-sm text-stone-200 divide-y divide-stone-800/80">
+                        <!-- 排行榜動態載入資料 -->
+                    </tbody>
+                </table>
+                <div id="leaderboard-loading" class="text-center py-10 text-amber-300 font-bold animate-pulse text-base">
+                    🌽 正在載入雲端排行榜資料...
+                </div>
+                <div id="leaderboard-empty" class="hidden text-center py-10 text-stone-400 font-bold text-base">
+                    尚無農場紀錄，快來挑戰成爲第一名！
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase Storage Setup Scripts -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // APP 與 Firebase 初始化參數
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'farm-math-fps';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' && __firebase_config ? JSON.parse(__firebase_config) : {
+            apiKey: "dummy", authDomain: "dummy", projectId: "dummy"
+        };
+
+        let app, db, auth;
+        let currentUser = null;
+
+        try {
+            app = initializeApp(firebaseConfig);
+            db = getFirestore(app);
+            auth = getAuth(app);
+
+            // 認證邏輯
+            const initAuth = async () => {
+                try {
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                } catch (e) {
+                    console.warn("Auth token failed, fallback to anonymous:", e);
+                    try { await signInAnonymously(auth); } catch(err){ console.error("Anon auth failed:", err); }
+                }
+            };
+            initAuth();
+
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    currentUser = user;
+                }
+            });
+        } catch (e) {
+            console.error("Firebase Init Error:", e);
+        }
+
+        // 全域儲存戰績函式
+        window.saveGameScoreToFirebase = async function(gameData) {
+            if (!db || !currentUser) {
+                console.warn("Firestore service not ready or unauthenticated.");
+                return false;
+            }
+
+            try {
+                // Rule 1 strictly followed: /artifacts/{appId}/public/data/{collectionName}
+                const leaderboardRef = collection(db, 'artifacts', appId, 'public', 'data', 'leaderboard');
+                await addDoc(leaderboardRef, {
+                    username: gameData.username,
+                    startTime: gameData.startTime,
+                    score: gameData.score,
+                    correctCount: gameData.correctCount,
+                    wrongCount: gameData.wrongCount,
+                    wave: gameData.wave,
+                    createdAt: Date.now()
+                });
+                return true;
+            } catch (err) {
+                console.error("Failed to save score to Firebase:", err);
+                return false;
+            }
+        };
+
+        // 全域獲取排行榜函式
+        window.fetchLeaderboardFromFirebase = async function() {
+            if (!db || !currentUser) {
+                return [];
+            }
+
+            try {
+                // Rule 1 & Rule 2 followed: standard collection query without compound orderBy
+                const leaderboardRef = collection(db, 'artifacts', appId, 'public', 'data', 'leaderboard');
+                const snapshot = await getDocs(leaderboardRef);
+                const records = [];
+                snapshot.forEach(doc => {
+                    records.push({ id: doc.id, ...doc.data() });
+                });
+
+                // 在前端 JS 記憶體中進行分數排序 (從高到低)
+                records.sort((a, b) => (b.score || 0) - (a.score || 0));
+                return records.slice(0, 50); // 取前50名
+            } catch (err) {
+                console.error("Failed to fetch leaderboard from Firebase:", err);
+                return [];
+            }
+        };
+    </script>
+
+    <!-- Main Game Script -->
+    <script>
+        // --- STREAMING_CHUNK:Touch detection and Audio initialization... ---
+        let hasTouch = false;
+        window.addEventListener('touchstart', function enableTouch() {
+            hasTouch = true;
+            document.body.classList.add('is-touch');
+            window.removeEventListener('touchstart', enableTouch);
+        }, { passive: true });
+
+        // Audio System
+        class AudioSystem {
+            constructor() {
+                this.ctx = null;
+            }
+            init() {
+                if (!this.ctx) {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+            }
+            playCornShoot() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(600, now);
+                osc.frequency.exponentialRampToValueAtTime(150, now + 0.08);
+                gain.gain.setValueAtTime(0.4, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.08);
+            }
+            playChickenCluck() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(400, now);
+                osc.frequency.linearRampToValueAtTime(700, now + 0.06);
+                osc.frequency.linearRampToValueAtTime(300, now + 0.15);
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.18);
+            }
+            playHitCorrect() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc1 = this.ctx.createOscillator();
+                const osc2 = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc1.type = 'triangle';
+                osc2.type = 'sine';
+                osc1.frequency.setValueAtTime(523.25, now);
+                osc2.frequency.setValueAtTime(659.25, now);
+                osc1.frequency.setValueAtTime(1046.50, now + 0.1);
+                osc2.frequency.setValueAtTime(1318.51, now + 0.1);
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+                osc1.connect(gain);
+                osc2.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc1.start(now);
+                osc2.start(now);
+                osc1.stop(now + 0.3);
+                osc2.stop(now + 0.3);
+                this.playChickenCluck();
+            }
+            playHitWrong() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(160, now);
+                osc.frequency.setValueAtTime(110, now + 0.12);
+                gain.gain.setValueAtTime(0.4, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.3);
+            }
+            playExplosion() {
+                if (!this.ctx) return;
+                const now = this.ctx.currentTime;
+                const bufferSize = this.ctx.sampleRate * 0.35;
+                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = Math.random() * 2 - 1;
+                }
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buffer;
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.setValueAtTime(600, now);
+                filter.frequency.exponentialRampToValueAtTime(60, now + 0.35);
+                const gain = this.ctx.createGain();
+                gain.gain.setValueAtTime(0.6, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.35);
+                noise.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.ctx.destination);
+                noise.start(now);
+            }
+        }
+        const audio = new AudioSystem();
+
+        // --- STREAMING_CHUNK:Initializing state variables... ---
+        let scene, camera, renderer;
+        let isGameStarted = false;
+        let isGameOver = false;
+        let isPaused = false;
+        let playerHP = 100;
+        let score = 0;
+        let wave = 1;
+        let chickens = [];
+        let raycaster = new THREE.Raycaster();
+        let mouse = new THREE.Vector2(0, 0); 
+
+        // 玩家紀錄數據 (新增需求)
+        let playerName = "神槍農夫";
+        let gameStartTime = "";
+        let correctCount = 0;
+        let wrongCount = 0;
+
+        // Controls
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let direction = new THREE.Vector3();
+        let prevTime = performance.now();
+        let yaw = 0;
+        let pitch = 0;
+
+        // Mobile Controls
+        let joystickActive = false;
+        let joystickTouchId = null;
+        let joystickVector = { x: 0, y: 0 };
+        let lookTouchId = null;
+        let lastTouchLook = { x: 0, y: 0 };
+
+        // Weapon
+        let cornGroup;
+        let recoilTime = 0;
+        let particles = [];
+
+        function createDynamicTexture(text, isEquation = false) {
+            const canvas = document.createElement('canvas');
+            canvas.width = isEquation ? 1024 : 300; 
+            canvas.height = isEquation ? 256 : 160; 
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = isEquation ? '#2d1500' : '#1c1000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.strokeStyle = isEquation ? '#ff3344' : '#fbbf24';
+            ctx.lineWidth = 16;
+            ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+
+            ctx.fillStyle = isEquation ? 'rgba(255, 51, 68, 0.3)' : 'rgba(251, 191, 36, 0.25)';
+            ctx.fillRect(16, 16, canvas.width - 32, canvas.height - 32);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = `900 ${isEquation ? '100px' : '72px'} 'Fredoka One', 'Orbitron', monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 14; 
+            ctx.strokeText(text, canvas.width / 2, canvas.height / 2);
+            ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.needsUpdate = true;
+            return texture;
+        }
+
+        // --- STREAMING_CHUNK:Generating math problems... ---
+        function generateMathProblem(currentWave) {
+            let a, b, op, answer;
+            if (currentWave <= 2) {
+                op = Math.random() > 0.5 ? '+' : '-';
+                if (op === '+') {
+                    a = Math.floor(Math.random() * 12) + 1;
+                    b = Math.floor(Math.random() * 12) + 1;
+                    answer = a + b;
+                } else {
+                    a = Math.floor(Math.random() * 18) + 5;
+                    b = Math.floor(Math.random() * a) + 1;
+                    answer = a - b;
+                }
+            } else if (currentWave <= 4) {
+                op = 'x';
+                a = Math.floor(Math.random() * 9) + 2;
+                b = Math.floor(Math.random() * 9) + 2;
+                answer = a * b;
+            } else {
+                const type = Math.floor(Math.random() * 3);
+                if (type === 0) {
+                    op = 'x';
+                    a = Math.floor(Math.random() * 9) + 2;
+                    b = Math.floor(Math.random() * 9) + 2;
+                    answer = a * b;
+                } else if (type === 1) {
+                    op = '+';
+                    a = Math.floor(Math.random() * 35) + 10;
+                    b = Math.floor(Math.random() * 35) + 10;
+                    answer = a + b;
+                } else {
+                    op = '-';
+                    a = Math.floor(Math.random() * 50) + 15;
+                    b = Math.floor(Math.random() * (a - 1)) + 1;
+                    answer = a - b;
+                }
+            }
+
+            const questionText = `${a} ${op} ${b} = ?`;
+            const optionsSet = new Set();
+            optionsSet.add(answer);
+
+            while (optionsSet.size < 4) {
+                let offset = (Math.floor(Math.random() * 6) + 1) * (Math.random() > 0.5 ? 1 : -1);
+                let wrongVal = answer + offset;
+                if (wrongVal >= 0 && wrongVal !== answer) {
+                    optionsSet.add(wrongVal);
+                }
+            }
+
+            const options = Array.from(optionsSet);
+            for (let i = options.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [options[i], options[j]] = [options[j], options[i]];
+            }
+
+            return { questionText, correctAnswer: answer, options };
+        }
+
+        // --- STREAMING_CHUNK:Building Giant Chicken 3D Class... ---
+        class GiantChicken {
+            constructor(wave, spawnZ, spawnX) {
+                this.wave = wave;
+                this.mesh = new THREE.Group();
+                this.speed = 1.3 + wave * 0.22;
+                this.walkCycle = Math.random() * 100;
+                
+                const mathData = generateMathProblem(wave);
+                this.questionText = mathData.questionText;
+                this.correctAnswer = mathData.correctAnswer;
+                this.options = mathData.options;
+
+                this.hitboxes = [];
+
+                this.buildChickenMesh();
+                this.mesh.position.set(spawnX, 0, spawnZ);
+                scene.add(this.mesh);
+            }
+
+            buildChickenMesh() {
+                const featherMat = new THREE.MeshStandardMaterial({ color: 0xfff3c4, roughness: 0.8, metalness: 0.1 });
+                const wingMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.7 });
+                const beakMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
+                const combMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 });
+                const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+
+                const bodyGeo = new THREE.SphereGeometry(1.4, 16, 16);
+                bodyGeo.scale(1.1, 1.2, 1.3);
+                const body = new THREE.Mesh(bodyGeo, featherMat);
+                body.position.y = 2.0;
+                this.mesh.add(body);
+
+                const headGeo = new THREE.SphereGeometry(0.85, 16, 16);
+                const head = new THREE.Mesh(headGeo, featherMat);
+                head.position.set(0, 3.5, 0.4);
+                this.mesh.add(head);
+
+                const beakGeo = new THREE.ConeGeometry(0.28, 0.6, 8);
+                const beak = new THREE.Mesh(beakGeo, beakMat);
+                beak.rotation.x = Math.PI / 2;
+                beak.position.set(0, 3.4, 1.3);
+                this.mesh.add(beak);
+
+                const combGeo = new THREE.BoxGeometry(0.2, 0.6, 0.8);
+                const comb = new THREE.Mesh(combGeo, combMat);
+                comb.position.set(0, 4.4, 0.3);
+                this.mesh.add(comb);
+
+                const wattleGeo = new THREE.SphereGeometry(0.22, 8, 8);
+                wattleGeo.scale(0.8, 1.4, 0.8);
+                const wattle = new THREE.Mesh(wattleGeo, combMat);
+                wattle.position.set(0, 3.0, 1.2);
+                this.mesh.add(wattle);
+
+                const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), eyeMat);
+                eyeL.position.set(-0.55, 3.7, 0.9);
+                const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), eyeMat);
+                eyeR.position.set(0.55, 3.7, 0.9);
+                this.mesh.add(eyeL);
+                this.mesh.add(eyeR);
+
+                this.leftWing = new THREE.Group();
+                this.rightWing = new THREE.Group();
+                
+                const buildWing = (isLeft) => {
+                    const wingGrp = new THREE.Group();
+                    const baseGeo = new THREE.SphereGeometry(0.7, 16, 16);
+                    const baseMesh = new THREE.Mesh(baseGeo, wingMat);
+                    baseMesh.scale.set(0.25, 1.2, 0.9);
+                    baseMesh.rotation.x = -0.2; 
+                    wingGrp.add(baseMesh);
+
+                    const featherGeo = new THREE.ConeGeometry(0.18, 0.8, 8);
+                    featherGeo.translate(0, -0.4, 0); 
+                    for(let i = 0; i < 4; i++) {
+                        const feather = new THREE.Mesh(featherGeo, wingMat);
+                        feather.scale.set(0.5, 1, 1.2);
+                        feather.position.set(isLeft ? 0.05 : -0.05, -0.4, -0.35 + i * 0.25);
+                        feather.rotation.x = -0.5 + i * 0.15; 
+                        feather.rotation.z = isLeft ? 0.15 : -0.15;
+                        wingGrp.add(feather);
+                    }
+                    return wingGrp;
+                };
+
+                this.leftWing.add(buildWing(true));
+                this.leftWing.position.set(-1.45, 2.2, 0.2);
+                this.mesh.add(this.leftWing);
+
+                this.rightWing.add(buildWing(false));
+                this.rightWing.position.set(1.45, 2.2, 0.2);
+                this.mesh.add(this.rightWing);
+
+                const legGeo = new THREE.CylinderGeometry(0.12, 0.12, 1.2, 8);
+                this.leftLeg = new THREE.Mesh(legGeo, beakMat);
+                this.leftLeg.position.set(-0.5, 0.6, 0);
+                this.mesh.add(this.leftLeg);
+
+                this.rightLeg = new THREE.Mesh(legGeo, beakMat);
+                this.rightLeg.position.set(0.5, 0.6, 0);
+                this.mesh.add(this.rightLeg);
+
+                const eqTex = createDynamicTexture(this.questionText, true);
+                const eqGeo = new THREE.PlaneGeometry(5.2, 1.3); 
+                const eqMat = new THREE.MeshBasicMaterial({ map: eqTex, side: THREE.DoubleSide, transparent: true });
+                const eqPlane = new THREE.Mesh(eqGeo, eqMat);
+                eqPlane.position.set(0, 5.5, 0.3); 
+                this.mesh.add(eqPlane);
+
+                const targetPositions = [
+                    { name: 'HeadComb', pos: new THREE.Vector3(0, 4.0, 1.45), rotY: 0, size: [0.95, 0.65] },
+                    { name: 'Chest', pos: new THREE.Vector3(0, 2.5, 1.9), rotY: 0, size: [1.25, 0.85] },
+                    { name: 'LeftWing', pos: new THREE.Vector3(-1.75, 2.0, 1.5), rotY: 0.45, size: [0.95, 0.75] },
+                    { name: 'RightWing', pos: new THREE.Vector3(1.75, 2.0, 1.5), rotY: -0.45, size: [0.95, 0.75] }
+                ];
+
+                targetPositions.forEach((tp, idx) => {
+                    const value = this.options[idx];
+                    const numTex = createDynamicTexture(value.toString(), false);
+                    const numGeo = new THREE.PlaneGeometry(tp.size[0], tp.size[1]);
+                    
+                    const numMat = new THREE.MeshBasicMaterial({ 
+                        map: numTex, 
+                        side: THREE.FrontSide,
+                        transparent: true,
+                        polygonOffset: true,
+                        polygonOffsetFactor: -10,
+                        polygonOffsetUnits: -10
+                    });
+                    const plateMesh = new THREE.Mesh(numGeo, numMat);
+                    plateMesh.position.copy(tp.pos);
+                    plateMesh.rotation.y = tp.rotY;
+                    plateMesh.renderOrder = 10;
+
+                    const backGeo = new THREE.PlaneGeometry(tp.size[0] + 0.12, tp.size[1] + 0.12);
+                    const backMat = new THREE.MeshBasicMaterial({ 
+                        color: 0x111111,
+                        side: THREE.FrontSide,
+                        polygonOffset: true,
+                        polygonOffsetFactor: -5,
+                        polygonOffsetUnits: -5
+                    });
+                    const backMesh = new THREE.Mesh(backGeo, backMat);
+                    backMesh.position.set(0, 0, -0.02);
+                    plateMesh.add(backMesh);
+
+                    plateMesh.userData = { isTarget: true, value: value, parentChicken: this };
+                    this.mesh.add(plateMesh);
+                    this.hitboxes.push(plateMesh);
+                });
+            }
+
+            update(delta, playerPos) {
+                const dir = new THREE.Vector3().subVectors(playerPos, this.mesh.position);
+                dir.y = 0;
+                dir.normalize();
+
+                this.mesh.position.addScaledVector(dir, this.speed * delta);
+                this.mesh.lookAt(playerPos.x, this.mesh.position.y, playerPos.z);
+
+                this.walkCycle += delta * 10;
+                const swing = Math.sin(this.walkCycle) * 0.45;
+                const wingFlap = Math.cos(this.walkCycle * 1.5) * 0.3;
+
+                this.leftLeg.rotation.x = swing;
+                this.rightLeg.rotation.x = -swing;
+                this.leftWing.rotation.z = -wingFlap - 0.2;
+                this.rightWing.rotation.z = wingFlap + 0.2;
+            }
+
+            destroy() {
+                scene.remove(this.mesh);
+            }
+        }
+
+        // --- STREAMING_CHUNK:Constructing Environment... ---
+        function createEnvironment() {
+            const floorGeo = new THREE.PlaneGeometry(50, 120);
+            const floorCanvas = document.createElement('canvas');
+            floorCanvas.width = 512; floorCanvas.height = 512;
+            const fctx = floorCanvas.getContext('2d');
+            fctx.fillStyle = '#4fa83d'; 
+            fctx.fillRect(0, 0, 512, 512);
+            fctx.fillStyle = '#3f8a2f';
+            for(let i=0; i<80; i++) {
+                let rx = Math.random() * 512, ry = Math.random() * 512, rw = Math.random() * 40 + 10;
+                fctx.beginPath(); fctx.arc(rx, ry, rw, 0, Math.PI*2); fctx.fill();
+            }
+            const floorTex = new THREE.CanvasTexture(floorCanvas);
+            floorTex.wrapS = THREE.RepeatWrapping; floorTex.wrapT = THREE.RepeatWrapping;
+            floorTex.repeat.set(10, 24);
+
+            const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.9, metalness: 0.05 });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2; floor.position.z = -30;
+            scene.add(floor);
+
+            const fenceMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.8 });
+            [-16, 16].forEach(xPos => {
+                for(let z = 10; z > -70; z -= 8) {
+                    const post = new THREE.Mesh(new THREE.BoxGeometry(0.4, 2.5, 0.4), fenceMat);
+                    post.position.set(xPos, 1.25, z); scene.add(post);
+                    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.25, 8.2), fenceMat);
+                    rail.position.set(xPos, 1.5, z - 4); scene.add(rail);
+                }
+            });
+
+            const barnGroup = new THREE.Group();
+            const barnMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.7 });
+            const roofMat = new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.8 });
+            const doorMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+            const mainBarn = new THREE.Mesh(new THREE.BoxGeometry(20, 10, 15), barnMat);
+            mainBarn.position.set(0, 5, -60); barnGroup.add(mainBarn);
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(16, 6, 4), roofMat);
+            roof.rotation.y = Math.PI / 4; roof.position.set(0, 13, -60); barnGroup.add(roof);
+            const door = new THREE.Mesh(new THREE.BoxGeometry(5, 6, 0.2), doorMat);
+            door.position.set(0, 3, -52.4); barnGroup.add(door);
+            scene.add(barnGroup);
+
+            const hayMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.9 });
+            [-10, 11, -8, 12].forEach((x, i) => {
+                const hay = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 2.2, 12), hayMat);
+                hay.rotation.z = Math.PI / 2; hay.position.set(x, 1.0, -10 - i * 12); scene.add(hay);
+            });
+
+            scene.background = new THREE.Color(0x87ceeb); 
+            scene.fog = new THREE.FogExp2(0x87ceeb, 0.016);
+        }
+
+        // --- STREAMING_CHUNK:Creating Corn Cannon... ---
+        function createWeapon() {
+            cornGroup = new THREE.Group();
+            const cornYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.1 });
+            const leafGreenMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.6 });
+
+            const cobGeo = new THREE.CylinderGeometry(0.16, 0.12, 1.1, 12);
+            const cob = new THREE.Mesh(cobGeo, cornYellowMat);
+            cob.rotation.x = Math.PI / 2; cob.position.set(0, 0, -0.2); cornGroup.add(cob);
+
+            for(let i = 0; i < 4; i++) {
+                const leafGeo = new THREE.ConeGeometry(0.12, 0.9, 8);
+                const leaf = new THREE.Mesh(leafGeo, leafGreenMat);
+                leaf.rotation.x = -Math.PI / 2.2; leaf.rotation.z = (i * Math.PI) / 2;
+                leaf.position.set(0, -0.05, 0.2); cornGroup.add(leaf);
+            }
+            const sight = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.04), leafGreenMat);
+            sight.position.set(0, 0.2, -0.6); cornGroup.add(sight);
+
+            const isNarrow = window.innerWidth < 768;
+            cornGroup.position.set(isNarrow ? 0.25 : 0.35, -0.35, -0.7);
+            if (isNarrow) cornGroup.scale.set(0.8, 0.8, 0.8);
+
+            camera.add(cornGroup);
+            scene.add(camera);
+        }
+
+        // --- STREAMING_CHUNK:Initializing Application Scene... ---
+        function initScene() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 1.8, 5);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.65); scene.add(ambientLight);
+            const sunLight = new THREE.DirectionalLight(0xfff8e1, 0.9);
+            sunLight.position.set(10, 20, 10); scene.add(sunLight);
+
+            createEnvironment();
+            createWeapon();
+
+            window.addEventListener('resize', onWindowResize);
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('click', onMouseClick);
+            document.addEventListener('keydown', (e) => onKeyChange(e, true));
+            document.addEventListener('keyup', (e) => onKeyChange(e, false));
+            
+            initTouchControls();
+
+            document.addEventListener('pointerlockchange', () => {
+                if (!hasTouch && document.pointerLockElement !== document.body && isGameStarted && !isGameOver && !isPaused) {
+                    togglePause();
+                }
+            });
+        }
+
+        // --- STREAMING_CHUNK:Touch & Mobile Controls logic... ---
+        function initTouchControls() {
+            const joystickZone = document.getElementById('joystick-zone');
+            const joystickKnob = document.getElementById('joystick-knob');
+            
+            document.addEventListener('touchmove', (e) => {
+                if(isGameStarted && !isPaused && !isGameOver) e.preventDefault();
+            }, { passive: false });
+
+            joystickZone.addEventListener('touchstart', (e) => {
+                if(!isGameStarted || isPaused || isGameOver) return;
+                e.preventDefault();
+                const touch = e.changedTouches[0];
+                joystickTouchId = touch.identifier;
+                joystickActive = true;
+                updateJoystick(touch, joystickZone, joystickKnob);
+            }, {passive: false});
+
+            joystickZone.addEventListener('touchmove', (e) => {
+                if(!joystickActive) return;
+                e.preventDefault();
+                for(let i=0; i<e.changedTouches.length; i++){
+                    if(e.changedTouches[i].identifier === joystickTouchId){
+                        updateJoystick(e.changedTouches[i], joystickZone, joystickKnob);
+                        break;
+                    }
+                }
+            }, {passive: false});
+
+            const endJoystick = (e) => {
+                for(let i=0; i<e.changedTouches.length; i++){
+                    if(e.changedTouches[i].identifier === joystickTouchId){
+                        joystickActive = false;
+                        joystickTouchId = null;
+                        joystickVector = {x: 0, y: 0};
+                        joystickKnob.style.transform = `translate(-50%, -50%)`;
+                        break;
+                    }
+                }
+            };
+            joystickZone.addEventListener('touchend', endJoystick);
+            joystickZone.addEventListener('touchcancel', endJoystick);
+
+            document.getElementById('mobile-shoot-btn').addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                if(isGameStarted && !isPaused && !isGameOver) {
+                    onMouseClick(null, true);
+                }
+            }, {passive: false});
+
+            document.getElementById('mobile-pause-btn').addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                togglePause();
+            }, {passive: false});
+
+            document.addEventListener('touchstart', (e) => {
+                if(!isGameStarted || isPaused || isGameOver) return;
+                for(let i=0; i<e.changedTouches.length; i++){
+                    const touch = e.changedTouches[i];
+                    if(!touch.target.closest('#joystick-zone') && !touch.target.closest('#mobile-shoot-btn') && !touch.target.closest('#mobile-pause-btn') && !touch.target.closest('#leaderboard-modal')){
+                        if(lookTouchId === null){
+                            lookTouchId = touch.identifier;
+                            lastTouchLook = { x: touch.pageX, y: touch.pageY };
+                        }
+                    }
+                }
+            }, {passive: false});
+
+            document.addEventListener('touchmove', (e) => {
+                if(!isGameStarted || isPaused || isGameOver || lookTouchId === null) return;
+                for(let i=0; i<e.changedTouches.length; i++){
+                    const touch = e.changedTouches[i];
+                    if(touch.identifier === lookTouchId){
+                        const movementX = touch.pageX - lastTouchLook.x;
+                        const movementY = touch.pageY - lastTouchLook.y;
+                        
+                        yaw -= movementX * 0.0035;
+                        pitch -= movementY * 0.0035;
+                        pitch = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitch));
+                        camera.rotation.order = "YXZ";
+                        camera.rotation.y = yaw;
+                        camera.rotation.x = pitch;
+                        
+                        lastTouchLook = { x: touch.pageX, y: touch.pageY };
+                    }
+                }
+            }, {passive: false});
+
+            const endLook = (e) => {
+                for(let i=0; i<e.changedTouches.length; i++){
+                    if(e.changedTouches[i].identifier === lookTouchId){
+                        lookTouchId = null;
+                    }
+                }
+            };
+            document.addEventListener('touchend', endLook);
+            document.addEventListener('touchcancel', endLook);
+        }
+
+        function updateJoystick(touch, zone, knob) {
+            const rect = zone.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            let dx = touch.pageX - centerX;
+            let dy = touch.pageY - centerY;
+            const distance = Math.sqrt(dx*dx + dy*dy);
+            const maxRadius = rect.width / 2 - 10;
+
+            if (distance > maxRadius) {
+                dx = (dx / distance) * maxRadius;
+                dy = (dy / distance) * maxRadius;
+            }
+            
+            knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+            joystickVector.x = dx / maxRadius;
+            joystickVector.y = dy / maxRadius;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function togglePause() {
+            if (!isGameStarted || isGameOver) return;
+            
+            isPaused = !isPaused;
+            const pauseOverlay = document.getElementById('pause-overlay');
+            
+            if (isPaused) {
+                pauseOverlay.classList.remove('hidden');
+                if(!hasTouch) document.exitPointerLock();
+            } else {
+                pauseOverlay.classList.add('hidden');
+                safeRequestPointerLock();
+                prevTime = performance.now();
+                
+                joystickActive = false;
+                lookTouchId = null;
+                document.getElementById('joystick-knob').style.transform = `translate(-50%, -50%)`;
+            }
+        }
+
+        document.getElementById('pause-overlay').addEventListener('click', (e) => {
+            if (isPaused && e.target === document.getElementById('pause-overlay')) togglePause();
+        });
+
+        function onMouseMove(e) {
+            if (hasTouch || document.pointerLockElement !== document.body || isGameOver || isPaused) return;
+
+            const movementX = e.movementX || 0;
+            const movementY = e.movementY || 0;
+
+            yaw -= movementX * 0.0022;
+            pitch -= movementY * 0.0022;
+            pitch = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitch));
+
+            camera.rotation.order = "YXZ";
+            camera.rotation.y = yaw;
+            camera.rotation.x = pitch;
+        }
+
+        function onKeyChange(e, isPressed) {
+            if (e.code === 'Space' && isPressed && !e.repeat) togglePause();
+            switch (e.code) {
+                case 'KeyW': case 'ArrowUp': moveForward = isPressed; break;
+                case 'KeyS': case 'ArrowDown': moveBackward = isPressed; break;
+                case 'KeyA': case 'ArrowLeft': moveLeft = isPressed; break;
+                case 'KeyD': case 'ArrowRight': moveRight = isPressed; break;
+            }
+        }
+
+        function triggerCornFlash() {
+            const flashLight = new THREE.PointLight(0xfacc15, 3, 4);
+            flashLight.position.set(0.35, -0.25, -1.2);
+            camera.add(flashLight);
+            setTimeout(() => camera.remove(flashLight), 50);
+            recoilTime = 0.15;
+        }
+
+        function showToast(text, isError = false) {
+            const toast = document.getElementById('toast-message');
+            const toastText = document.getElementById('toast-text');
+            toastText.textContent = text;
+            toastText.className = isError ? 'text-red-400 font-black glow-text-red' : 'text-emerald-300 font-black glow-text-green';
+            toast.style.opacity = '1';
+            setTimeout(() => { toast.style.opacity = '0'; }, 1300);
+        }
+
+        function flashScreenDamage() {
+            const overlay = document.getElementById('flash-overlay');
+            overlay.style.backgroundColor = 'rgba(239, 68, 68, 0.45)';
+            overlay.style.opacity = '1';
+            setTimeout(() => { overlay.style.opacity = '0'; }, 180);
+        }
+
+        function spawnPopcornParticles(pos) {
+            for (let i = 0; i < 28; i++) {
+                const pGeo = new THREE.SphereGeometry(0.12, 6, 6);
+                const pMat = new THREE.MeshBasicMaterial({ 
+                    color: Math.random() > 0.4 ? 0xfef08a : (Math.random() > 0.5 ? 0xffffff : 0xef4444) 
+                });
+                const pMesh = new THREE.Mesh(pGeo, pMat);
+                pMesh.position.copy(pos);
+                
+                const vel = new THREE.Vector3(
+                    (Math.random() - 0.5) * 7,
+                    (Math.random() - 0.5) * 7 + 3,
+                    (Math.random() - 0.5) * 7
+                );
+                
+                scene.add(pMesh);
+                particles.push({ mesh: pMesh, vel: vel, life: 0.45 });
+            }
+        }
+
+        function safeRequestPointerLock() {
+            if (hasTouch) return;
+            try {
+                const promise = document.body.requestPointerLock();
+                if (promise) {
+                    promise.catch(err => {
+                        console.warn("Pointer lock prevented:", err);
+                    });
+                }
+            } catch (err) {}
+        }
+
+        // --- STREAMING_CHUNK:Handling Combat Logic and Answers... ---
+        function onMouseClick(e, isTouchOverride = false) {
+            if (!isGameStarted || isGameOver || isPaused) return;
+            
+            if (e && e.target && (e.target.closest('#mobile-shoot-btn') || e.target.closest('#joystick-zone') || e.target.closest('#mobile-pause-btn') || e.target.closest('#leaderboard-modal'))) {
+                return;
+            }
+
+            if (!hasTouch && !isTouchOverride && document.pointerLockElement !== document.body) {
+                safeRequestPointerLock();
+                return;
+            }
+
+            audio.playCornShoot();
+            triggerCornFlash();
+
+            raycaster.setFromCamera(mouse, camera);
+
+            let targetMeshes = [];
+            chickens.forEach(c => targetMeshes.push(...c.hitboxes));
+
+            const intersects = raycaster.intersectObjects(targetMeshes, false);
+
+            if (intersects.length > 0) {
+                const hitMesh = intersects[0].object;
+                const hitData = hitMesh.userData;
+
+                if (hitData && hitData.isTarget) {
+                    const chicken = hitData.parentChicken;
+                    const selectedValue = hitData.value;
+
+                    if (selectedValue === chicken.correctAnswer) {
+                        correctCount++; // 紀錄答對題數
+                        audio.playHitCorrect();
+                        audio.playExplosion();
+                        spawnPopcornParticles(intersects[0].point);
+                        showToast(`算式正確 (${selectedValue})！ 爆米花擊毀巨雞！`, false);
+                        score += 120 + wave * 25;
+                        updateScoreHUD();
+                        chicken.destroy();
+                        chickens = chickens.filter(c => c !== chicken);
+                        updateChickenCountHUD();
+
+                        if (chickens.length === 0) nextWave();
+                    } else {
+                        wrongCount++; // 紀錄錯誤題數
+                        audio.playHitWrong();
+                        flashScreenDamage();
+                        showToast(`算式錯誤！ (${selectedValue} 非正確答案) -15 HP`, true);
+                        damagePlayer(15);
+                    }
+                }
+            }
+        }
+
+        function spawnWaveChickens() {
+            chickens.forEach(c => c.destroy());
+            chickens = [];
+            const count = 2 + wave;
+            for (let i = 0; i < count; i++) {
+                const spawnZ = -22 - i * 9 - Math.random() * 4;
+                const spawnX = (Math.random() - 0.5) * 18;
+                chickens.push(new GiantChicken(wave, spawnZ, spawnX));
+            }
+            updateChickenCountHUD();
+        }
+
+        function nextWave() {
+            wave++;
+            document.getElementById('wave-display').textContent = `WAVE ${wave}`;
+            showToast(`進入 WAVE ${wave} - 巨雞速度加快！`, false);
+            setTimeout(() => { spawnWaveChickens(); }, 1000);
+        }
+
+        function damagePlayer(amount) {
+            playerHP -= amount;
+            if (playerHP <= 0) {
+                playerHP = 0;
+                gameOver();
+            }
+            updateHealthHUD();
+        }
+
+        function updateHealthHUD() {
+            document.getElementById('hp-text').textContent = `${playerHP} HP`;
+            const bar = document.getElementById('hp-bar');
+            bar.style.width = `${playerHP}%`;
+            if (playerHP < 30) {
+                bar.className = "bg-gradient-to-r from-red-600 to-rose-500 h-full w-full rounded-full transition-all duration-300 shadow-[0_0_10px_#ef4444]";
+            } else {
+                bar.className = "bg-gradient-to-r from-emerald-500 to-green-400 h-full w-full rounded-full transition-all duration-300 shadow-[0_0_10px_#10b981]";
+            }
+        }
+
+        function updateScoreHUD() {
+            document.getElementById('score-display').textContent = score.toString().padStart(5, '0');
+        }
+
+        function updateChickenCountHUD() {
+            document.getElementById('chicken-count-text').textContent = `瘋狂巨雞: ${chickens.length} 隻`;
+        }
+
+        async function gameOver() {
+            isGameOver = true;
+            if(!hasTouch) document.exitPointerLock();
+
+            // 更新結算面板 UI
+            document.getElementById('gameover-player-name').textContent = `農夫：${playerName}`;
+            document.getElementById('final-start-time').textContent = gameStartTime;
+            document.getElementById('final-score').textContent = score;
+            document.getElementById('final-wave').textContent = `WAVE ${wave}`;
+            document.getElementById('final-correct-count').textContent = `${correctCount} 題`;
+            document.getElementById('final-wrong-count').textContent = `${wrongCount} 題`;
+
+            const saveStatusMsg = document.getElementById('save-status-msg');
+            saveStatusMsg.textContent = "☁️ 正在將戰績同步至雲端排行榜...";
+            saveStatusMsg.className = "text-xs font-bold text-amber-300 mb-4 animate-pulse";
+
+            document.getElementById('game-over-overlay').classList.remove('hidden');
+
+            // 呼叫 Firebase 上傳數據
+            if (window.saveGameScoreToFirebase) {
+                const success = await window.saveGameScoreToFirebase({
+                    username: playerName,
+                    startTime: gameStartTime,
+                    score: score,
+                    correctCount: correctCount,
+                    wrongCount: wrongCount,
+                    wave: wave
+                });
+
+                if (success) {
+                    saveStatusMsg.textContent = "✅ 戰績已成功儲存至雲端排行榜！";
+                    saveStatusMsg.className = "text-xs font-bold text-emerald-400 mb-4";
+                } else {
+                    saveStatusMsg.textContent = "⚠️ 雲端備份失敗 (遊戲將保持在地紀錄)";
+                    saveStatusMsg.className = "text-xs font-bold text-amber-500 mb-4";
+                }
+            }
+        }
+
+        function restartGame() {
+            playerHP = 100; score = 0; wave = 1;
+            correctCount = 0; wrongCount = 0;
+            
+            // 重新取得並記錄開始時間
+            const now = new Date();
+            gameStartTime = `${now.getFullYear()}/${(now.getMonth()+1).toString().padStart(2,'0')}/${now.getDate().toString().padStart(2,'0')} ${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`;
+
+            isGameOver = false; isPaused = false;
+            updateHealthHUD(); updateScoreHUD();
+            document.getElementById('wave-display').textContent = `WAVE 1`;
+            document.getElementById('game-over-overlay').classList.add('hidden');
+            document.getElementById('pause-overlay').classList.add('hidden');
+
+            camera.position.set(0, 1.8, 5);
+            yaw = 0; pitch = 0;
+
+            spawnWaveChickens();
+            safeRequestPointerLock();
+        }
+
+        async function showLeaderboardModal() {
+            const modal = document.getElementById('leaderboard-modal');
+            const loading = document.getElementById('leaderboard-loading');
+            const empty = document.getElementById('leaderboard-empty');
+            const listBody = document.getElementById('leaderboard-list-body');
+
+            modal.classList.remove('hidden');
+            loading.classList.remove('hidden');
+            empty.classList.add('hidden');
+            listBody.innerHTML = '';
+
+            if (window.fetchLeaderboardFromFirebase) {
+                const records = await window.fetchLeaderboardFromFirebase();
+                loading.classList.add('hidden');
+
+                if (records.length === 0) {
+                    empty.classList.remove('hidden');
+                    return;
+                }
+
+                records.forEach((rec, idx) => {
+                    const tr = document.createElement('tr');
+                    tr.className = "hover:bg-amber-500/10 transition-colors";
+
+                    let rankBadge = `${idx + 1}`;
+                    if (idx === 0) rankBadge = '🥇';
+                    else if (idx === 1) rankBadge = '🥈';
+                    else if (idx === 2) rankBadge = '🥉';
+
+                    tr.innerHTML = `
+                        <td class="p-2 text-center font-black text-amber-400">${rankBadge}</td>
+                        <td class="p-2 font-bold text-amber-100">${escapeHtml(rec.username || '匿名農夫')}</td>
+                        <td class="p-2 text-right font-black text-amber-400">${rec.score || 0}</td>
+                        <td class="p-2 text-center">
+                            <span class="text-emerald-400 font-bold">${rec.correctCount || 0}</span> / 
+                            <span class="text-rose-400 font-bold">${rec.wrongCount || 0}</span>
+                        </td>
+                        <td class="p-2 text-center font-bold text-amber-300">WAVE ${rec.wave || 1}</td>
+                        <td class="p-2 text-right text-stone-400 text-[11px] font-mono hidden sm:table-cell">${rec.startTime || '-'}</td>
+                    `;
+                    listBody.appendChild(tr);
+                });
+            } else {
+                loading.classList.add('hidden');
+                empty.classList.remove('hidden');
+            }
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // --- STREAMING_CHUNK:Main Animation Game Loop... ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = performance.now();
+            const delta = (time - prevTime) / 1000;
+            prevTime = time;
+
+            if (isGameStarted && !isGameOver && !isPaused) {
+                
+                if (joystickActive && hasTouch) {
+                    direction.z = joystickVector.y; 
+                    direction.x = joystickVector.x;
+                } else {
+                    direction.z = Number(moveForward) - Number(moveBackward);
+                    direction.x = Number(moveRight) - Number(moveLeft);
+                }
+                
+                if(!joystickActive || !hasTouch) {
+                    direction.normalize();
+                } else if(direction.length() > 1) {
+                     direction.normalize();
+                }
+
+                const moveSpeed = 6.5;
+                if (direction.z !== 0) camera.translateZ(-direction.z * moveSpeed * delta);
+                if (direction.x !== 0) camera.translateX(direction.x * moveSpeed * delta);
+
+                camera.position.x = Math.max(-14, Math.min(14, camera.position.x));
+                camera.position.z = Math.max(-6, Math.min(12, camera.position.z));
+                camera.position.y = 1.8;
+
+                if (recoilTime > 0) {
+                    recoilTime -= delta;
+                    cornGroup.position.z = -0.7 + (recoilTime * 0.4);
+                    cornGroup.rotation.x = Math.sin(recoilTime * 15) * 0.1;
+                } else {
+                    cornGroup.position.z = -0.7;
+                    cornGroup.rotation.x = 0;
+                }
+
+                const playerPos = camera.position;
+                for (let i = chickens.length - 1; i >= 0; i--) {
+                    const c = chickens[i];
+                    c.update(delta, playerPos);
+
+                    if (c.mesh.position.distanceTo(playerPos) < 2.5) {
+                        wrongCount++; // 被衝撞亦歸類為錯誤傷害
+                        audio.playHitWrong();
+                        audio.playExplosion();
+                        flashScreenDamage();
+                        showToast("巨雞衝撞農夫！ -25 HP", true);
+
+                        damagePlayer(25);
+                        c.destroy();
+                        chickens.splice(i, 1);
+                        updateChickenCountHUD();
+
+                        if (chickens.length === 0 && !isGameOver) nextWave();
+                    }
+                }
+
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.life -= delta;
+                    p.mesh.position.addScaledVector(p.vel, delta);
+                    if (p.life <= 0) {
+                        scene.remove(p.mesh);
+                        particles.splice(i, 1);
+                    }
+                }
+            }
+            renderer.render(scene, camera);
+        }
+
+        // UI 按鈕事件監聽
+        document.getElementById('start-btn').addEventListener('click', () => {
+            const inputName = document.getElementById('player-name-input').value.trim();
+            playerName = inputName ? inputName : "神槍農夫";
+
+            // 記錄遊戲開始時間
+            const now = new Date();
+            gameStartTime = `${now.getFullYear()}/${(now.getMonth()+1).toString().padStart(2,'0')}/${now.getDate().toString().padStart(2,'0')} ${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`;
+
+            audio.init();
+            isGameStarted = true;
+            document.getElementById('start-overlay').classList.add('hidden');
+            safeRequestPointerLock();
+            spawnWaveChickens();
+        });
+
+        document.getElementById('restart-btn').addEventListener('click', restartGame);
+
+        document.getElementById('open-leaderboard-btn').addEventListener('click', showLeaderboardModal);
+        document.getElementById('gameover-leaderboard-btn').addEventListener('click', showLeaderboardModal);
+        document.getElementById('close-leaderboard-btn').addEventListener('click', () => {
+            document.getElementById('leaderboard-modal').classList.add('hidden');
+        });
+
+        window.onload = () => {
+            initScene();
+            animate();
+        };
+    </script>
+</body>
+</html>
